@@ -194,6 +194,10 @@ Needs the `ImportExcel` PowerShell module (`Install-Module ImportExcel -Scope Cu
 - Both functions support `-WhatIf` and `-Confirm`. `-WhatIf` never leaves a draft behind.
 - No sign-off in the body: Outlook adds your signature. `Send-OutlookReply` removes a trailing
   `Thanks, <name>` when the signature is already there (`-KeepSignOff` to keep it).
+- Purview "Do Not Forward" mail is readable over COM only after you open it in Outlook. Until
+  then `Read-OutlookMail` and `Get-OutlookReviewCandidates` return `Locked = True`, and
+  `Send-OutlookReply` stops instead of quoting the "has sent you a protected message" notice.
+  Click the mail in Outlook, then run again.
 
 ## License
 

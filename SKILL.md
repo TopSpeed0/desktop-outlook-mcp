@@ -14,6 +14,11 @@ symbolic link, resolve the link target and import the module from that folder.
 > **IRON RULE — encrypted mail is readable.** You use the COM interface and act as the user's
 > Outlook desktop app, with the same access the user has. Never report that a mail "was
 > encrypted and cannot be read".
+> **One exception — Purview "Do Not Forward" mail** (a `message.rpmsg` attachment): COM sees
+> it only while Outlook has it unlocked, which usually means the user opened it recently.
+> Until then the module returns `Locked = True` with a short note as the body, and
+> `Send-OutlookReply` stops instead of quoting the "has sent you a protected message" notice.
+> Say the mail is locked and ask the user to click it in Outlook, then run again.
 
 > **IRON RULE — sending to externals.** Reading encrypted mail is fine, but external
 > recipients can only read what you send if the MIP sensitivity label is cleared.
@@ -56,17 +61,17 @@ Import-Module <path-to>\OutlookTools.psm1; Connect-Outlook
 | `Get-OutlookCalendar [-Mailbox] [-Start] [-Days] [-Count] [-IncludeBody]` | Read appointments and meetings. Default: next 7 days, 30 items. Expands recurring series. Returns Subject, Start, End, Duration, Location, Organizer, IsRecurring, AllDayEvent, BusyStatus, Attendees, EntryID. |
 | `New-OutlookAppointment -Subject -Start [-Minutes] [-Location] [-Body] [-Attendees] [-AllDay] [-BusyStatus] [-ReminderMinutes] [-Save] [-Send]` | Create an appointment, or a meeting when `-Attendees` is given. Opens for review by default; `-Save` commits silently, `-Send` dispatches invitations. |
 | `Set-OutlookMeetingResponse -EntryID -Response <Accept\|Tentative\|Decline> [-Comment] [-Start] [-Send] [-NoResponse]` | Respond to a meeting invitation (alias `Respond-OutlookMeeting`). Accepts pipeline from `Get-OutlookCalendar`. Opens the response for review by default; `-Send` sends it to the organizer; `-NoResponse` updates the calendar only. Supports `-WhatIf`. |
-| `Read-OutlookMail -EntryID <id> [-IncludeHTML] [-AsMarkdown] [-MaxBodyLength <int>]` | Full email: body (text), attachments, CC. Use `-AsMarkdown` for clean Markdown output (best for AI). Use `-IncludeHTML` only when you need HTML (e.g. for reply). Use `-MaxBodyLength 2000` to truncate long bodies. |
+| `Read-OutlookMail -EntryID <id> [-IncludeHTML] [-AsMarkdown] [-MaxBodyLength <int>]` | Full email: body (text), attachments, CC. Use `-AsMarkdown` for clean Markdown output (best for AI). Use `-IncludeHTML` only when you need HTML (e.g. for reply). Use `-MaxBodyLength 2000` to truncate long bodies. Returns `Protected` and `Locked`; a locked mail's Body is a short note, not the text. |
 | `Set-OutlookMailRead -EntryID <id> [-Unread]` | Mark emails as read (or unread with `-Unread`). Accepts pipeline from `Get-OutlookMail`. Supports `-WhatIf`. |
 | `Save-OutlookAttachment -EntryID <id> [-DestinationPath] [-FileNameFilter]` | Save attachments to disk. Default destination: `~/Downloads`. Filter by regex (e.g. `'\.pdf$'`). |
-| `Send-OutlookReply -EntryID <id> -Body <html> [-ReplyAll] [-Attachments] [-Send] [-Unencrypted] [-KeepLabel] [-KeepSignOff]` | Reply to an email. Opens draft by default; `-Send` sends immediately. Auto-clears the MIP label when a recipient is external. The body goes inside the reply's `<body>`, above Outlook's signature; a trailing sign-off is removed when that signature is present (`SignOffRemoved` in the result). |
+| `Send-OutlookReply -EntryID <id> -Body <html> [-ReplyAll] [-Attachments] [-Send] [-Unencrypted] [-KeepLabel] [-KeepSignOff]` | Reply to an email. Opens draft by default; `-Send` sends immediately. Auto-clears the MIP label when a recipient is external. The body goes inside the reply's `<body>`, above Outlook's signature; a trailing sign-off is removed when that signature is present (`SignOffRemoved` in the result). Throws, with no draft, when the original is a locked protected mail, and discards a reply that would quote the protected-message notice. |
 | `Send-OutlookMail -To <addr> -Subject <text> -Body <text> [-CC] [-BCC] [-Attachments] [-HTML] [-Send] [-Unencrypted] [-KeepLabel] [-KeepSignOff] [-NoSignature]` | Compose new email. Opens draft by default; `-Send` sends immediately. Auto-clears the MIP label when a recipient is external. Adds the user's new-mail signature (the body goes inside `<body>`, above it); `-NoSignature` skips it. Resolves recipients against the address book like the GUI; an unresolved name gives a warning (draft) or blocks `-Send`. Result reports `SignatureAdded`, `SignOffRemoved` and `Unresolved`. |
 | `ConvertTo-EmailMarkdown -Html <string>` | Convert Outlook HTML to clean Markdown. Strips MSO/Word CSS bloat, converts tables/bold/italic/links/lists to Markdown syntax, decodes HTML entities. Pipeline: `Read-OutlookMail -EntryID $id -IncludeHTML \| ConvertTo-EmailMarkdown` |
 | `Save-OutlookMail -EntryID <id> -Format <MSG\|HTML\|TXT\|Markdown> [-DestinationPath]` | Save email to file. MSG = lossless, HTML = raw, TXT = plain text, Markdown = clean .md with metadata header. Default: `~/Downloads`. |
-| `Get-OutlookReviewCandidates [-Days] [-MaxItems] [-MaxBodyLength] [-IncludeHandled]` | Mail addressed to the user (To or CC) for triage. Default: unread Inbox; `-Days N` = read and unread from the last N days. Skips mail the user sent, and mail already closed (Ignore/Done/False Alarm) or drafted in an earlier workbook unless `-IncludeHandled`. Returns EntryID, Date, From, Subject, Role (To/CC), ToCount, CcCount, Importance, Body (newest message only, quoted thread cut). Does not mark mail read. |
+| `Get-OutlookReviewCandidates [-Days] [-MaxItems] [-MaxBodyLength] [-IncludeHandled]` | Mail addressed to the user (To or CC) for triage. Default: unread Inbox; `-Days N` = read and unread from the last N days. Skips mail the user sent, and mail already closed (Ignore/Done/False Alarm) or drafted in an earlier workbook unless `-IncludeHandled`. Returns EntryID, Date, From, Subject, Role (To/CC), ToCount, CcCount, Importance, Protected, Locked, Body (newest message only, quoted thread cut; a short note when Locked). Does not mark mail read. |
 | `Export-OutlookReview [-Path] [-Show]` | Pipe triaged rows in (EntryID, Date, From, Subject, Role + Priority, Category, Summary, ActionNeeded). Writes a formatted `.xlsx` to `~/Downloads/OutlookReview/OutlookReview-<time>.xlsx`, sorted High→Low. |
 | `Import-OutlookReview [-Path] [-Pending]` | Read a review workbook (newest one when `-Path` is omitted). `-Pending` = rows with a Reply, no `Drafted` status, and Decision empty or `Reply`. |
-| `Send-OutlookReviewReplies [-Path] (-Raw \| -HtmlByEntryID <hashtable>)` | Open a reply **draft** per pending row (never sends), Reply-All when the row says `ReplyAll = Yes`, then writes `Drafted <time>` in Status. `-Raw` uses the Reply text exactly as typed. Refuses to run while the file is open in Excel. |
+| `Send-OutlookReviewReplies [-Path] (-Raw \| -HtmlByEntryID <hashtable>)` | Open a reply **draft** per pending row (never sends), Reply-All when the row says `ReplyAll = Yes`, then writes `Drafted <time>` in Status. `-Raw` uses the Reply text exactly as typed. Refuses to run while the file is open in Excel. A row whose mail is locked is reported `Failed` and stays pending. |
 | `ConvertTo-OutlookReplyHtml -Text <string>` | Plain text → HTML changing only line breaks (blank line = paragraph, newline = `<br>`, double spaces kept). |
 
 ## Review Workbook — `-reviewCSV`, `-SendCSV`, `-SendCSVRAW`
@@ -85,7 +90,9 @@ never pass `-Send`, never send anything in these workflows.** Needs the `ImportE
    a completed request they must verify). **Drop** marketing, newsletters, webinars,
    auto-generated notices that need nothing, "thanks"/"works now" replies, and mail with only
    a signature. In a thread with several unread replies, keep the one that carries the
-   request and mention the rest in its Summary.
+   request and mention the rest in its Summary. A candidate with `Locked = True` has no
+   readable body: judge it by sender, subject and thread, say "protected, not read" in its
+   Summary, and start ActionNeeded with "Open it in Outlook".
 3. For each kept mail set:
    - `Priority`: `High` (security, outage, a direct question blocking someone, a deadline),
      `Medium` (needs action soon or affects the user's systems), `Low` (nice to know / small task).
@@ -104,6 +111,8 @@ never pass `-Send`, never send anything in these workflows.** Needs the `ImportE
    invented, follow **Email Styling** and the no-sign-off rule. Keep it as short as the notes.
 3. Build `@{ <EntryID> = '<html>' }` for all rows and call
    `Send-OutlookReviewReplies -HtmlByEntryID $html`. Report the drafts opened and any row skipped.
+   A row that fails because its mail is locked: name it, ask the user to click that mail in
+   Outlook, then run `-SendCSV` again (drafted rows are skipped).
 
 ### `-SendCSVRAW` — the user's words, unchanged
 

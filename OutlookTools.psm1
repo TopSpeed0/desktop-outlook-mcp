@@ -19,6 +19,11 @@ $script:Dasl = @{
     Read        = 'urn:schemas:httpmail:read'
 }
 
+# Purview "Do Not Forward" mail stays locked to COM until the user opens it in Outlook:
+# the item carries message.rpmsg and its body is only this notice.
+$script:LockedNoticeRx = '(?i)has sent you a protected message|messages protected by Microsoft Purview Message Encryption'
+$script:LockedNote = '[Protected mail (Purview Do Not Forward) that Outlook has not unlocked. Open it once in Outlook, then read it again.]'
+
 $cfgPath = Join-Path $PSScriptRoot 'outlook-config.json'
 if (Test-Path $cfgPath) {
     $cfg = Get-Content $cfgPath -Raw | ConvertFrom-Json
@@ -180,6 +185,19 @@ function Join-ReplyHtml {
     $m = [regex]::Match($ReplyHtml, '(?is)<body\b[^>]*>')
     if ($m.Success) { return $ReplyHtml.Insert($m.Index + $m.Length, $Body) }
     return $Body + $ReplyHtml
+}
+
+# Locked = protected mail Outlook has not unlocked yet; a reply would quote only the notice.
+function Get-OutlookProtection {
+    param($Item)
+    $rpmsg = $false
+    try { foreach ($a in $Item.Attachments) { if ($a.FileName -ieq 'message.rpmsg') { $rpmsg = $true; break } } } catch {}
+    $body = [string]$Item.Body
+    $head = if ($body.Length -gt 800) { $body.Substring(0, 800) } else { $body }
+    $locked = $rpmsg -or ($head -match $script:LockedNoticeRx)
+    $perm = 0
+    try { $perm = [int]$Item.Permission } catch {}
+    [PSCustomObject]@{ Protected = ($locked -or $perm -gt 0); Locked = $locked }
 }
 
 # True when Outlook already put the user's signature on the item (classic _MailAutoSig
@@ -415,7 +433,10 @@ function Read-OutlookMail {
     $item = $script:Namespace.GetItemFromID($EntryID)
     if (-not $item) { throw "Mail item not found." }
 
-    if ($AsMarkdown) {
+    $prot = Get-OutlookProtection -Item $item
+    if ($prot.Locked) {
+        $bodyText = $script:LockedNote
+    } elseif ($AsMarkdown) {
         $bodyText = ConvertTo-EmailMarkdown -Html $item.HTMLBody
     } else {
         $bodyText = $item.Body
@@ -438,6 +459,8 @@ function Read-OutlookMail {
         UnRead       = $item.UnRead
         Body         = $bodyText
         BodyLength   = $fullLength
+        Protected    = $prot.Protected
+        Locked       = $prot.Locked
         Attachments  = @($item.Attachments | ForEach-Object { $_.FileName })
     }
 
@@ -548,8 +571,19 @@ function Send-OutlookReply {
     $item = $script:Namespace.GetItemFromID($EntryID)
     if (-not $item) { throw "Mail item not found." }
 
+    if ((Get-OutlookProtection -Item $item).Locked) {
+        throw "Protected mail (Purview Do Not Forward) that Outlook has not unlocked: '$($item.Subject)' from $($item.SenderName). A reply would quote only the 'protected message' notice. Click it in Outlook, then run again."
+    }
+
     $reply = if ($ReplyAll) { $item.ReplyAll() } else { $item.Reply() }
     $replyHtml = $reply.HTMLBody
+
+    $noticeInReply    = [regex]::Matches([string]$reply.Body, $script:LockedNoticeRx).Count
+    $noticeInOriginal = [regex]::Matches([string]$item.Body, $script:LockedNoticeRx).Count
+    if ($noticeInReply -gt $noticeInOriginal) {
+        Remove-UncommittedOutlookItem -MailItem $reply
+        throw "The reply to '$($item.Subject)' quoted the 'protected message' notice instead of the original text, so it was discarded. Click the mail in Outlook, then run again."
+    }
 
     # Outlook already added the user's signature, so a written sign-off would show twice.
     $signOffRemoved = $false
@@ -1322,6 +1356,7 @@ function Get-OutlookReviewCandidates {
         if (-not $role) { continue }
 
         $n++
+        $prot = Get-OutlookProtection -Item $item
         [PSCustomObject]@{
             EntryID        = $item.EntryID
             Date           = $item.ReceivedTime
@@ -1334,7 +1369,9 @@ function Get-OutlookReviewCandidates {
             Importance     = @('Low', 'Normal', 'High')[$item.Importance]
             HasAttachments = $item.Attachments.Count -gt 0
             UnRead         = $item.UnRead
-            Body           = Get-LatestMessageText -Text $item.Body -MaxLength $MaxBodyLength
+            Protected      = $prot.Protected
+            Locked         = $prot.Locked
+            Body           = if ($prot.Locked) { $script:LockedNote } else { Get-LatestMessageText -Text $item.Body -MaxLength $MaxBodyLength }
         }
     }
     if ($skipped) { Write-Host "Skipped $skipped mail(s) already handled in earlier review workbooks (-IncludeHandled shows them)." -ForegroundColor Cyan }
