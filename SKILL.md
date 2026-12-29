@@ -265,7 +265,19 @@ When `mailbox` is set, all functions use it as default — no need to pass `-Mai
 
 When composing or replying to emails, always use professional styled HTML:
 - Font: `Calibri, Arial, sans-serif` 11pt, color `#333`
-- **Green success banners** for completed items / good news: `background: #e8f5e9; border-left: 4px solid #43a047; padding: 10px 14px; border-radius: 4px`
+- **Every box (code block, banner, callout) is a one-cell table, never a styled `<div>` or
+  `<p>`.** Outlook draws mail with Word, which detaches a `div` border from its fill and
+  leaves the box open. Put background, border and padding on the `<td>`, put the font on the
+  `<p style="margin:0">` inside it (a table does not inherit the font), and add the spacer
+  after it (Word ignores table margins):
+
+  ```html
+  <table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="width:100%;border-collapse:collapse"><tr><td bgcolor="#f3f4f6" style="background:#f3f4f6;border:1px solid #b8bec7;padding:8px 12px"><p style="margin:0;font-family:Consolas,monospace;font-size:10pt;color:#222">first line<br>second line</p></td></tr></table><p style="margin:0;font-size:6pt;line-height:8pt">&nbsp;</p>
+  ```
+
+- **Green success banners** for completed items / good news: the same one-cell table with
+  `bgcolor="#e8f5e9"` and `background:#e8f5e9;border-left:4px solid #43a047;padding:10px 14px`
+  on the `<td>`, text in Calibri 11pt
 - **Clean table layouts** for structured point-by-point responses: bold label column (width ~140px, color `#555`) + content column, separated by `border-bottom: 1px solid #e0e0e0`
 - Nested mini-tables for data breakdowns (version lists, VM counts, etc.)
 - `<a href="mailto:...">@Name</a>` for @-mentions
