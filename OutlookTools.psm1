@@ -172,6 +172,18 @@ function Invoke-OutlookEncryptionDecision {
     }
 }
 
+# Send an item. Returns nothing on success and the reason when Outlook refuses it. A COM
+# error does not stop the calling function, so an unchecked Send() would be reported as Sent.
+function Submit-OutlookItem {
+    param($Item, [string]$What, [string]$SavedIn = 'Drafts')
+    try { $null = $Item.Send(); return }
+    catch { $reason = $_.Exception.Message }
+    $kept = try { $null = $Item.Save(); "It is saved in $SavedIn." }
+            catch { 'It could not be saved either; check Sent Items and Drafts.' }
+    Write-Warning "NOT SENT - Outlook refused $What`: $reason $kept"
+    return $reason
+}
+
 # Discard an unsent, unsaved item so -WhatIf leaves no trace. olDiscard = 1.
 function Remove-UncommittedOutlookItem {
     param($MailItem)
@@ -621,7 +633,10 @@ function Send-OutlookReply {
     if ($Send) {
         if ($PSCmdlet.ShouldProcess("Reply to '$($item.Subject)' from $($item.SenderName)", "Send")) {
             Invoke-OutlookEncryptionDecision -MailItem $reply -Decision $decision
-            $reply.Send()
+            $sendError = Submit-OutlookItem -Item $reply -What "the reply to '$($item.Subject)'"
+            if ($sendError) {
+                return [PSCustomObject]@{ Status = 'Failed'; Subject = $item.Subject; To = $item.SenderName; Recipients = $addresses; Encryption = $decision.Encryption; ExternalRecipients = $decision.ExternalRecipients; SignOffRemoved = $signOffRemoved; Error = $sendError }
+            }
             Write-Host "Reply sent to '$($item.Subject)'." -ForegroundColor Green
             return [PSCustomObject]@{ Status = 'Sent'; Subject = $item.Subject; To = $item.SenderName; Recipients = $addresses; Encryption = $decision.Encryption; ExternalRecipients = $decision.ExternalRecipients; SignOffRemoved = $signOffRemoved }
         }
@@ -698,8 +713,9 @@ function Send-OutlookMail {
 
     # Outlook inserts the new-mail signature only when the inspector is created.
     $signatureAdded = $false
+    $inspector = $null
     if (-not $NoSignature) {
-        try { $null = $mail.GetInspector } catch { Write-Verbose "Could not create inspector: $($_.Exception.Message)" }
+        try { $inspector = $mail.GetInspector } catch { Write-Verbose "Could not create inspector: $($_.Exception.Message)" }
         $signatureAdded = Test-OutlookSignature -Html $mail.HTMLBody
     }
 
@@ -738,7 +754,17 @@ function Send-OutlookMail {
     if ($Send) {
         if ($PSCmdlet.ShouldProcess("Send mail '$Subject' to $To", "Send")) {
             Invoke-OutlookEncryptionDecision -MailItem $mail -Decision $decision
-            $mail.Send()
+            # Outlook refuses Send() while the hidden signature window is open. The order matters:
+            # closing with olSave, or before the label is cleared, sends a cleared mail still
+            # encrypted (message.rpmsg) or stops on an Outlook dialog. olDiscard = 1.
+            if ($inspector) {
+                try { $mail.Save(); $inspector.Close(1) }
+                catch { Write-Verbose "Could not close the signature window: $($_.Exception.Message)" }
+            }
+            $sendError = Submit-OutlookItem -Item $mail -What "'$Subject' to $To"
+            if ($sendError) {
+                return [PSCustomObject]@{ Status = 'Failed'; Subject = $Subject; To = $To; Encryption = $decision.Encryption; ExternalRecipients = $decision.ExternalRecipients; SignatureAdded = $signatureAdded; SignOffRemoved = $signOffRemoved; Unresolved = $unresolved; Error = $sendError }
+            }
             Write-Host "Mail sent: '$Subject' to $To" -ForegroundColor Green
             return [PSCustomObject]@{ Status = 'Sent'; Subject = $Subject; To = $To; Encryption = $decision.Encryption; ExternalRecipients = $decision.ExternalRecipients; SignatureAdded = $signatureAdded; SignOffRemoved = $signOffRemoved; Unresolved = $unresolved }
         }
@@ -907,7 +933,10 @@ function New-OutlookAppointment {
 
     if ($Send -and $Attendees) {
         if ($PSCmdlet.ShouldProcess("Meeting '$Subject' at $when to $($Attendees -join ', ')", "Send invitation")) {
-            $appt.Send()
+            $sendError = Submit-OutlookItem -Item $appt -What "the invitation '$Subject'" -SavedIn 'the calendar, without invitations'
+            if ($sendError) {
+                return [PSCustomObject]@{ Status = 'Failed'; Subject = $Subject; Start = $Start; Attendees = $Attendees; Error = $sendError }
+            }
             Write-Host "Meeting invitation sent: '$Subject' at $when" -ForegroundColor Green
             return [PSCustomObject]@{ Status = 'Sent'; Subject = $Subject; Start = $Start; Attendees = $Attendees }
         }
@@ -1196,19 +1225,25 @@ function Set-OutlookMeetingResponse {
         $reply = $item.Respond($map[$Response], $true, $false)
 
         $status = 'CalendarOnly'
+        $sendError = $null
         if ($reply -and -not $NoResponse) {
             if ($Comment) { $reply.Body = $Comment }
-            if ($Send) { $reply.Send(); $status = 'Sent' }
+            if ($Send) {
+                $sendError = Submit-OutlookItem -Item $reply -What "the response to '$($item.Subject)'"
+                $status = if ($sendError) { 'Failed' } else { 'Sent' }
+            }
             else       { $reply.Display(); $status = 'DraftOpened' }
         }
 
-        [pscustomobject]@{
+        $result = [pscustomobject]@{
             Subject   = $item.Subject
             Start     = $item.Start
             Organizer = $item.Organizer
             Response  = $Response
             Status    = $status
         }
+        if ($sendError) { $result | Add-Member -NotePropertyName Error -NotePropertyValue $sendError }
+        $result
     }
 }
 
