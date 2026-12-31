@@ -74,6 +74,33 @@ Import-Module <path-to>\OutlookTools.psm1; Connect-Outlook
 | `Send-OutlookReviewReplies [-Path] (-Raw \| -HtmlByEntryID <hashtable>)` | Open a reply **draft** per pending row (never sends), Reply-All when the row says `ReplyAll = Yes`, then writes `Drafted <time>` in Status. `-Raw` uses the Reply text exactly as typed. Refuses to run while the file is open in Excel. A row whose mail is locked is reported `Failed` and stays pending. |
 | `ConvertTo-OutlookReplyHtml -Text <string>` | Plain text → HTML changing only line breaks (blank line = paragraph, newline = `<br>`, double spaces kept). |
 
+## Open a mail on screen — "pull up that mail"
+
+When the user asks to pull up, open or show a mail they received or sent, use the separate
+script `Open-OutlookMail.ps1` (next to `OutlookTools.psm1`). It opens the existing mail in its
+own Outlook window, maximized and on top. It creates no draft and sends nothing.
+
+```powershell
+# Received
+Get-OutlookMail -From 'Jira' -Subject 'PROJ-123' -Count 1 | & .\Open-OutlookMail.ps1
+
+# Sent, found by recipient
+Get-OutlookMail -FolderPath 'Sent Items' -Count 50 | Where-Object To -match 'Dana' |
+    Select-Object -First 1 | & .\Open-OutlookMail.ps1
+```
+
+- Several mails match and it is not clear which one: list them and ask, do not open them all.
+- **Opening does not change read/unread.** An unread mail stays unread and one the user already
+  read stays read. Use `-MarkRead` only when the user says to mark it read.
+- "Mark it unread again" for any mail, open or closed: `Set-OutlookMailRead -EntryID <id> -Unread`.
+- `-NormalWindow` opens it without maximizing; `-WhatIf` opens nothing.
+- "Close that mail": `& .\Close-OutlookMail.ps1 -Match '<sender or subject text>'`. It closes one open
+  received or sent mail and keeps read/unread. It never closes a draft or a window with unsaved
+  changes, and closes nothing when several open mails match.
+- **Be quick.** Opening takes about 3 s and closing about 1 s, so the wait is the agent. For a plain
+  "open" or "close", make one call that imports the module and runs the script, then answer in
+  one line. The scripts already return the subject and the read/unread state.
+
 ## Review Workbook — `-reviewCSV`, `-SendCSV`, `-SendCSVRAW`
 
 When the skill is invoked with one of these arguments (`/outlook-mail -reviewCSV`), run that
